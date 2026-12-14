@@ -1,0 +1,23 @@
+version: '3.8'
+
+services:
+  auranav:
+    image: kuangru52/auranav:latest
+    container_name: auranav
+
+    # 关键改动：只绑本机回环地址。
+    # 原来是 "5173:5173"，等于把没鉴权的 5173 直接开到公网；
+    # 现在外网只能走 nginx 的 5174，而 5174 上有密码，绕不过去。
+    ports:
+      - "127.0.0.1:5173:5173"
+
+    environment:
+      - ADMIN_USER=admin
+      # 改成你自己的强密码，别留 admin123
+      - ADMIN_PASSWORD=改成你自己的强密码
+      - TZ=Asia/Shanghai
+
+    volumes:
+      - ./data:/app/data
+
+    restart: unless-stopped

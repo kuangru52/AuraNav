@@ -23,7 +23,8 @@ export const SortableGlassCard = React.memo(function SortableGlassCard({
   onContextMenu,
 }: SortableGlassCardProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: card.id, disabled: !isEditing })
-  const [imgError, setImgError] = useState(false)
+  // 记录「加载失败的那个图标」，换成新图标后可自动重试，避免一次失败永久显示文字
+  const [failedIcon, setFailedIcon] = useState('')
 
   const getCardBg = () => {
     if (!card.accent) {
@@ -44,7 +45,9 @@ export const SortableGlassCard = React.memo(function SortableGlassCard({
     }
   }
 
-  const isImageUrl = !imgError && (/^https?:\/\//i.test(card.icon) || /^data:image\//i.test(card.icon) || /^blob:/i.test(card.icon) || card.icon.startsWith('/data/'))
+  const isImageUrl =
+    card.icon !== failedIcon &&
+    (/^https?:\/\//i.test(card.icon) || /^data:image\//i.test(card.icon) || /^blob:/i.test(card.icon) || card.icon.startsWith('/data/'))
 
   return (
     <div
@@ -140,7 +143,7 @@ export const SortableGlassCard = React.memo(function SortableGlassCard({
               alt={card.title}
               loading="lazy"
               decoding="async"
-              onError={() => setImgError(true)}
+              onError={() => setFailedIcon(card.icon)}
             />
           ) : (
             card.icon || card.title.slice(0, 2)

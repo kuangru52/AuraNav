@@ -104,8 +104,9 @@ export function createZipBuffer(entries) {
 export function extractZipBuffer(zipBuf, targetDir) {
   let offset = 0
   let extractedCount = 0
+  const rootDir = path.resolve(targetDir)
 
-  while (offset < zipBuf.length - 30) {
+  while (offset >= 0 && offset + 30 <= zipBuf.length) {
     const sig = zipBuf.readUInt32LE(offset)
     if (sig !== 0x04034b50) {
       break
@@ -120,27 +121,35 @@ export function extractZipBuffer(zipBuf, targetDir) {
     const dataStart = offset + 30 + fileNameLen + extraLen
     const compData = zipBuf.subarray(dataStart, dataStart + compSize)
 
-    if (fileName && !fileName.endsWith('/')) {
-      let fileData = null
-      try {
-        if (compMethod === 8) {
-          fileData = zlib.inflateRawSync(compData)
-        } else if (compMethod === 0) {
-          fileData = compData
-        }
-      } catch {}
+    // 先推进游标再处理内容：任何 continue / 异常都不会让循环卡在原地
+    const nextOffset = dataStart + compSize
+    if (nextOffset <= offset) break
+    offset = nextOffset
 
-      if (fileData) {
-        const safeName = path.basename(fileName)
-        const destPath = path.join(targetDir, safeName)
-        const destDir = path.dirname(destPath)
-        if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true })
-        fs.writeFileSync(destPath, fileData)
-        extractedCount++
+    if (!fileName || fileName.endsWith('/')) continue
+
+    let fileData = null
+    try {
+      if (compMethod === 8) {
+        fileData = zlib.inflateRawSync(compData)
+      } else if (compMethod === 0) {
+        fileData = compData
       }
-    }
+    } catch {}
+    if (!fileData) continue
 
-    offset = dataStart + compSize
+    // 保留 zip 内的子目录（full 备份里的 icons/、wallpapers/ 才能还原到正确位置），
+    // 同时拦截 ../ 与绝对路径，避免被恶意 zip 写到目标目录之外。
+    const normalized = path.posix.normalize(fileName.replace(/\\/g, '/')).replace(/^\/+/, '')
+    if (!normalized || normalized.startsWith('..')) continue
+
+    const destPath = path.resolve(rootDir, normalized)
+    if (destPath !== rootDir && !destPath.startsWith(rootDir + path.sep)) continue
+
+    const destDir = path.dirname(destPath)
+    if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true })
+    fs.writeFileSync(destPath, fileData)
+    extractedCount++
   }
 
   return extractedCount

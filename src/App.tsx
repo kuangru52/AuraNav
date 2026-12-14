@@ -113,6 +113,34 @@ const defaultNormalSettings: NormalGlassSettings = {
   edgeHighlight: 0.2,
 }
 
+// 一键配色方案是静态配置，放模块级避免每次渲染重建
+const COLOR_PALETTES = [
+  {
+    name: '马卡龙色系',
+    colors: ['#fecdd3', '#bae6fd', '#fef08a', '#d9f99d', '#e9d5ff', '#fed7aa', '#ccfbf1', '#fbcfe8'],
+  },
+  {
+    name: '莫兰蒂色系',
+    colors: ['#a8a29e', '#94a3b8', '#818cf8', '#64748b', '#78716c', '#6b7280', '#9ca3af', '#57534e'],
+  },
+  {
+    name: '赛博霓虹',
+    colors: ['#38bdf8', '#c084fc', '#f472b6', '#4ade80', '#fb923c', '#22d3ee', '#f43f5e', '#a855f7'],
+  },
+  {
+    name: '冰岛北欧',
+    colors: ['#7dd3fc', '#a7f3d0', '#fde68a', '#f472b6', '#c4b5fd', '#818cf8', '#67e8f9', '#fca5a5'],
+  },
+  {
+    name: '日落暖阳',
+    colors: ['#fdba74', '#f87171', '#f43f5e', '#fb923c', '#fde047', '#fed7aa', '#fca5a5', '#fb7185'],
+  },
+  {
+    name: '翡翠森林',
+    colors: ['#34d399', '#2dd4bf', '#a7f3d0', '#86efac', '#10b981', '#14b8a6', '#059669', '#38bdf8'],
+  },
+]
+
 const isExtensionEnv = () => {
   try {
     return typeof chrome !== 'undefined' && !!chrome.runtime && !!chrome.runtime.id
@@ -272,18 +300,19 @@ function App() {
       if (timer) window.clearTimeout(timer)
       timer = window.setTimeout(async () => {
         try {
-          // 同步卡片数据到 sync.json
-          await fetch('/api/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(syncPayload),
-          })
-          // 同步设置数据到 config.json
-          await fetch('/api/config', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(configPayload),
-          })
+          // 卡片与设置并行写入，避免串行等待两次往返
+          await Promise.all([
+            fetch('/api/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(syncPayload),
+            }),
+            fetch('/api/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(configPayload),
+            }),
+          ])
         } catch {}
       }, 600)
     }
@@ -335,49 +364,71 @@ function App() {
 
   // 从服务端初始化及轮询加载 sync.json 和 config.json
   useEffect(() => {
+    // 记录上一次服务端返回的原文，内容没变就跳过 setState
+    let lastSyncText = ''
+    let lastConfigText = ''
+
     const loadServerData = async () => {
+      // 标签页在后台时不轮询，省请求也省电
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       if (Date.now() - lastLocalMutationTime.current < 3000) return
 
       try {
         // 1. 读取 sync.json
-        const syncRes = await fetch('/api/sync')
+        const syncRes = await fetch('/api/sync', { cache: 'no-store' })
         if (syncRes.ok) {
-          const syncData = await syncRes.json()
-          if (syncData && Array.isArray(syncData.cards) && syncData.cards.length > 0) {
-            setCards(syncData.cards)
-            if (Array.isArray(syncData.groups) && syncData.groups.length > 0) {
-              setGroups(syncData.groups)
-              setSelectedCategory((prev) => {
-                if (prev === '全部' || !syncData.groups.includes(prev)) {
-                  return syncData.groups[0] ?? '开发'
-                }
-                return prev
-              })
+          const syncText = await syncRes.text()
+          if (syncText && syncText !== lastSyncText) {
+            lastSyncText = syncText
+            const syncData = JSON.parse(syncText)
+            if (syncData && Array.isArray(syncData.cards) && syncData.cards.length > 0) {
+              setCards(syncData.cards)
+              if (Array.isArray(syncData.groups) && syncData.groups.length > 0) {
+                setGroups(syncData.groups)
+                setSelectedCategory((prev) => {
+                  if (prev === '全部' || !syncData.groups.includes(prev)) {
+                    return syncData.groups[0] ?? '开发'
+                  }
+                  return prev
+                })
+              }
             }
           }
         }
 
         // 2. 读取 config.json
-        const configRes = await fetch('/api/config')
+        const configRes = await fetch('/api/config', { cache: 'no-store' })
         if (configRes.ok) {
-          const configData = await configRes.json()
-          if (configData) {
-            if (configData.normalSettings) setNormalSettings(configData.normalSettings)
-            if (configData.pageLayoutSettings) setPageLayoutSettings(configData.pageLayoutSettings)
-            if (configData.wallpaperSettings) setWallpaperSettings(configData.wallpaperSettings)
-            if (Array.isArray(configData.localWallpapers)) setLocalWallpapers(configData.localWallpapers)
-            if (Array.isArray(configData.storedIcons)) setStoredIcons(configData.storedIcons)
-            if (Array.isArray(configData.selectedWallpaperUrls) && configData.selectedWallpaperUrls.length > 0) {
-              setSelectedWallpaperUrls(configData.selectedWallpaperUrls)
+          const configText = await configRes.text()
+          if (configText !== lastConfigText) {
+            lastConfigText = configText
+            const configData = JSON.parse(configText || '{}')
+            if (configData) {
+              if (configData.normalSettings) setNormalSettings(configData.normalSettings)
+              if (configData.pageLayoutSettings) setPageLayoutSettings(configData.pageLayoutSettings)
+              if (configData.wallpaperSettings) setWallpaperSettings(configData.wallpaperSettings)
+              if (Array.isArray(configData.localWallpapers)) setLocalWallpapers(configData.localWallpapers)
+              if (Array.isArray(configData.storedIcons)) setStoredIcons(configData.storedIcons)
+              if (Array.isArray(configData.selectedWallpaperUrls) && configData.selectedWallpaperUrls.length > 0) {
+                setSelectedWallpaperUrls(configData.selectedWallpaperUrls)
+              }
             }
           }
         }
       } catch {}
     }
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') loadServerData()
+    }
+
     loadServerData()
     const interval = setInterval(loadServerData, 8000)
-    return () => clearInterval(interval)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
   }, [])
 
   // 上传图片（图标/壁纸）到服务器磁盘目录（/app/data/icons 或 /app/data/wallpapers）
@@ -523,63 +574,49 @@ function App() {
       return
     }
 
-    let active = true
-    async function loadBlobWallpaper() {
-      if (currentWallpaper.startsWith('data:') || currentWallpaper.startsWith('blob:')) {
-        if (active) setResolvedWallpaper(currentWallpaper)
-        return
-      }
+    if (currentWallpaper.startsWith('data:') || currentWallpaper.startsWith('blob:')) {
+      setResolvedWallpaper(currentWallpaper)
+      return
+    }
 
+    let active = true
+    let objectUrl = ''
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 15000)
+
+    async function loadBlobWallpaper() {
       try {
-        const res = await fetch(currentWallpaper, { mode: 'cors' })
+        const res = await fetch(currentWallpaper, { mode: 'cors', signal: controller.signal })
         const blob = await res.blob()
-        const blobUrl = URL.createObjectURL(blob)
-        if (active) {
-          setResolvedWallpaper(blobUrl)
-        }
+        objectUrl = URL.createObjectURL(blob)
+        if (active) setResolvedWallpaper(objectUrl)
       } catch {
         if (active) setResolvedWallpaper(currentWallpaper)
+      } finally {
+        window.clearTimeout(timer)
       }
     }
 
     loadBlobWallpaper()
-    return () => { active = false }
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      controller.abort()
+      // 轮播换图时必须释放上一张的 blob URL，否则长时间挂机会持续占用内存
+      if (objectUrl) {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+      }
+    }
   }, [currentWallpaper])
 
   // 配色方案与交互方法
   const [currentPaletteIndex, setCurrentPaletteIndex] = useState(0)
 
-  const colorPalettes = [
-    {
-      name: '马卡龙色系',
-      colors: ['#fecdd3', '#bae6fd', '#fef08a', '#d9f99d', '#e9d5ff', '#fed7aa', '#ccfbf1', '#fbcfe8'],
-    },
-    {
-      name: '莫兰蒂色系',
-      colors: ['#a8a29e', '#94a3b8', '#818cf8', '#64748b', '#78716c', '#6b7280', '#9ca3af', '#57534e'],
-    },
-    {
-      name: '赛博霓虹',
-      colors: ['#38bdf8', '#c084fc', '#f472b6', '#4ade80', '#fb923c', '#22d3ee', '#f43f5e', '#a855f7'],
-    },
-    {
-      name: '冰岛北欧',
-      colors: ['#7dd3fc', '#a7f3d0', '#fde68a', '#f472b6', '#c4b5fd', '#818cf8', '#67e8f9', '#fca5a5'],
-    },
-    {
-      name: '日落暖阳',
-      colors: ['#fdba74', '#f87171', '#f43f5e', '#fb923c', '#fde047', '#fed7aa', '#fca5a5', '#fb7185'],
-    },
-    {
-      name: '翡翠森林',
-      colors: ['#34d399', '#2dd4bf', '#a7f3d0', '#86efac', '#10b981', '#14b8a6', '#059669', '#38bdf8'],
-    },
-  ]
-
   const handleApplyColorPalette = () => {
-    const nextIndex = (currentPaletteIndex + 1) % colorPalettes.length
+    const nextIndex = (currentPaletteIndex + 1) % COLOR_PALETTES.length
     setCurrentPaletteIndex(nextIndex)
-    const palette = colorPalettes[nextIndex]
+    const palette = COLOR_PALETTES[nextIndex]
 
     setCards((prevCards) => {
       let groupCardIndex = 0
@@ -1112,39 +1149,36 @@ function App() {
     let updatedCount = 0
     let skippedCount = 0
 
-    setCards((prevCards) =>
-      prevCards.map((card) => {
-        const isInCurrentGroup = selectedCategory === '全部' || card.category === selectedCategory
-        if (!isInCurrentGroup) return card
+    // 先同步计算出新列表再 setState：之前用函数式更新，alert 里读到的计数永远是 0
+    const nextCards = cards.map((card) => {
+      const isInCurrentGroup = selectedCategory === '全部' || card.category === selectedCategory
+      if (!isInCurrentGroup) return card
 
-        const isUserUploaded =
-          /^data:image\//i.test(card.icon) || /^blob:/i.test(card.icon) || card.icon.startsWith('/data/')
+      const isUserUploaded =
+        /^data:image\//i.test(card.icon) || /^blob:/i.test(card.icon) || card.icon.startsWith('/data/')
 
-        if (isUserUploaded) {
-          skippedCount++
-          return card
-        }
+      if (isUserUploaded) {
+        skippedCount++
+        return card
+      }
 
-        let rawUrl = card.url.trim()
-        if (!rawUrl) return card
+      let rawUrl = card.url.trim()
+      if (!rawUrl) return card
 
-        if (!/^https?:\/\//i.test(rawUrl)) {
-          rawUrl = 'https://' + rawUrl
-        }
+      if (!/^https?:\/\//i.test(rawUrl)) {
+        rawUrl = 'https://' + rawUrl
+      }
 
-        try {
-          const urlObj = new URL(rawUrl)
-          const directFaviconUrl = `${urlObj.origin}/favicon.ico`
-          updatedCount++
-          return {
-            ...card,
-            icon: directFaviconUrl,
-          }
-        } catch {
-          return card
-        }
-      })
-    )
+      try {
+        const urlObj = new URL(rawUrl)
+        updatedCount++
+        return { ...card, icon: `${urlObj.origin}/favicon.ico` }
+      } catch {
+        return card
+      }
+    })
+
+    if (updatedCount > 0) setCards(nextCards)
 
     const groupScopeName = selectedCategory === '全部' ? '所有分组' : `【${selectedCategory}】分组`
     alert(
@@ -1200,13 +1234,9 @@ function App() {
 
   const [cardContextMenu, setCardContextMenu] = useState<{ x: number; y: number; card: SiteCard } | null>(null)
 
-  const handleCardContextMenu = (e: React.MouseEvent, card: SiteCard) => {
-    setCardContextMenu({
-      x: e.clientX,
-      y: e.clientY,
-      card,
-    })
-  }
+  const handleCardContextMenu = useCallback((e: React.MouseEvent, card: SiteCard) => {
+    setCardContextMenu({ x: e.clientX, y: e.clientY, card })
+  }, [])
 
   useEffect(() => {
     if (!cardContextMenu) return
@@ -1434,7 +1464,7 @@ function App() {
                   }}
                   title={`点击切换 ${selectedCategory === '全部' ? '所有分组' : `【${selectedCategory}】分组`} 卡片配色方案（马卡龙、莫兰蒂等）`}
                 >
-                  🎨 一键配色 ({colorPalettes[currentPaletteIndex].name} - {selectedCategory})
+                  🎨 一键配色 ({COLOR_PALETTES[currentPaletteIndex].name} - {selectedCategory})
                 </button>
                 <button
                   type="button"

@@ -4,3 +4,5 @@ node_modules
 Dockerfile
 docker-compose.yml
 .dockerignore
+# 本机运行数据不要打进镜像，容器里用 volume 挂载
+data
